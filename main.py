@@ -137,11 +137,15 @@ def _spotify_search(query: str) -> tuple[str | None, str | None]:
             auth=(SPOTIFY_CLIENT_ID, SPOTIFY_CLIENT_SECRET),
             timeout=10,
         )
-        print(f"[spotify token] status={token_resp.status_code} body={token_resp.text[:300]}")
-        token_json = token_resp.json()
+        if token_resp.status_code != 200:
+            return None, f"Spotify token request returned {token_resp.status_code}: {token_resp.text[:200]}"
+        try:
+            token_json = token_resp.json()
+        except ValueError:
+            return None, f"Spotify token response wasn't JSON (status {token_resp.status_code}): {token_resp.text[:200]}"
         token = token_json.get("access_token")
         if not token:
-            return None, f"Spotify token request failed: {token_json}"
+            return None, f"Spotify token missing from response: {token_json}"
 
         search_resp = requests.get(
             "https://api.spotify.com/v1/search",
@@ -149,15 +153,41 @@ def _spotify_search(query: str) -> tuple[str | None, str | None]:
             headers={"Authorization": f"Bearer {token}"},
             timeout=10,
         )
-        print(f"[spotify search] status={search_resp.status_code} body={search_resp.text[:300]}")
-        search_json = search_resp.json()
+        if search_resp.status_code != 200:
+            return None, f"Spotify search returned {search_resp.status_code}: {search_resp.text[:200]}"
+        try:
+            search_json = search_resp.json()
+        except ValueError:
+            return None, f"Spotify search response wasn't JSON (status {search_resp.status_code}): {search_resp.text[:200]}"
         items = search_json.get("tracks", {}).get("items", [])
         if not items:
             return None, f"No Spotify track found for '{query}'."
         return items[0]["uri"], None
     except Exception as e:
-        print(f"[spotify search] exception: {e}")
-        return None, f"Spotify request error: {e}"
+        return None, f"Spotify request error: {type(e).__name__}: {e}"
+
+def _youtube_search(query: str) -> tuple[str | None, str | None]:
+    """Returns (YouTube video ID or None, error message or None)."""
+    if not YOUTUBE_API_KEY:
+        return None, "YOUTUBE_API_KEY env var is missing on the server."
+    try:
+        resp = requests.get(
+            "https://www.googleapis.com/youtube/v3/search",
+            params={"part": "id", "q": query, "type": "video", "maxResults": 1, "key": YOUTUBE_API_KEY},
+            timeout=10,
+        )
+        if resp.status_code != 200:
+            return None, f"YouTube search returned {resp.status_code}: {resp.text[:200]}"
+        try:
+            resp_json = resp.json()
+        except ValueError:
+            return None, f"YouTube response wasn't JSON (status {resp.status_code}): {resp.text[:200]}"
+        items = resp_json.get("items", [])
+        if not items:
+            return None, f"No YouTube video found for '{query}'."
+        return items[0]["id"]["videoId"], None
+    except Exception as e:
+        return None, f"YouTube request error: {type(e).__name__}: {e}"
 
 def _youtube_search(query: str) -> tuple[str | None, str | None]:
     """Returns (YouTube video ID or None, error message or None)."""
