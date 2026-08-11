@@ -97,7 +97,6 @@ Respond with ONLY a valid JSON object, no other text, no markdown fences, matchi
   "reply": string
 }
 
-
 Rules:
 - "call": user gave an actual phone number (digits only in phone_number, strip spaces/dashes/plus).
 - "call_contact": user named a person instead of a number (e.g. "call mom", "call Rahul", "call Sanya"). Put the name in contact_name exactly as they said it (don't alter capitalization or spelling).
@@ -126,11 +125,11 @@ def _extract_json(text: str) -> dict:
     cleaned = re.sub(r"```$", "", cleaned).strip()
     return json.loads(cleaned)
 
-def _spotify_search(query: str) -> str | None:
+def _spotify_search(query: str) -> tuple[str | None, str | None]:
     """Client Credentials flow - searches Spotify's catalog, no user login needed.
-    Returns a spotify:track:<id> URI, or None if not configured/found."""
+    Returns (spotify:track:<id> URI or None, error message or None)."""
     if not (SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET):
-        return None
+        return None, "SPOTIFY_CLIENT_ID or SPOTIFY_CLIENT_SECRET env var is missing on the server."
     try:
         token_resp = requests.post(
             "https://accounts.spotify.com/api/token",
@@ -138,38 +137,47 @@ def _spotify_search(query: str) -> str | None:
             auth=(SPOTIFY_CLIENT_ID, SPOTIFY_CLIENT_SECRET),
             timeout=10,
         )
-        token = token_resp.json().get("access_token")
+        print(f"[spotify token] status={token_resp.status_code} body={token_resp.text[:300]}")
+        token_json = token_resp.json()
+        token = token_json.get("access_token")
         if not token:
-            return None
+            return None, f"Spotify token request failed: {token_json}"
+
         search_resp = requests.get(
             "https://api.spotify.com/v1/search",
             params={"q": query, "type": "track", "limit": 1},
             headers={"Authorization": f"Bearer {token}"},
             timeout=10,
         )
-        items = search_resp.json().get("tracks", {}).get("items", [])
+        print(f"[spotify search] status={search_resp.status_code} body={search_resp.text[:300]}")
+        search_json = search_resp.json()
+        items = search_json.get("tracks", {}).get("items", [])
         if not items:
-            return None
-        return items[0]["uri"]  # e.g. "spotify:track:abc123"
-    except Exception:
-        return None
+            return None, f"No Spotify track found for '{query}'."
+        return items[0]["uri"], None
+    except Exception as e:
+        print(f"[spotify search] exception: {e}")
+        return None, f"Spotify request error: {e}"
 
-def _youtube_search(query: str) -> str | None:
-    """Returns a YouTube video ID for the top search result, or None."""
+def _youtube_search(query: str) -> tuple[str | None, str | None]:
+    """Returns (YouTube video ID or None, error message or None)."""
     if not YOUTUBE_API_KEY:
-        return None
+        return None, "YOUTUBE_API_KEY env var is missing on the server."
     try:
         resp = requests.get(
             "https://www.googleapis.com/youtube/v3/search",
             params={"part": "id", "q": query, "type": "video", "maxResults": 1, "key": YOUTUBE_API_KEY},
             timeout=10,
         )
-        items = resp.json().get("items", [])
+        print(f"[youtube search] status={resp.status_code} body={resp.text[:300]}")
+        resp_json = resp.json()
+        items = resp_json.get("items", [])
         if not items:
-            return None
-        return items[0]["id"]["videoId"]
-    except Exception:
-        return None
+            return None, f"No YouTube video found for '{query}'. Response: {resp_json.get('error', resp_json)}"
+        return items[0]["id"]["videoId"], None
+    except Exception as e:
+        print(f"[youtube search] exception: {e}")
+        return None, f"YouTube request error: {e}"
 
 @app.post("/command", response_model=CommandResponse)
 def command(req: ChatRequest):
@@ -199,25 +207,21 @@ def command(req: ChatRequest):
 
     if action == "play_spotify":
         song_query = parsed.get("song_query")
+        spotify_error = "No song query was extracted."
         if song_query:
-            spotify_uri = _spotify_search(song_query)
+            spotify_uri, spotify_error = _spotify_search(song_query)
         if not spotify_uri:
             action = "chat"
-            reply = (
-                "Spotify search isn't set up yet - add SPOTIFY_CLIENT_ID and "
-                "SPOTIFY_CLIENT_SECRET to the backend, or I couldn't find that song."
-            )
+            reply = f"Spotify issue: {spotify_error}"
 
     if action == "play_youtube":
         video_query = parsed.get("video_query")
+        youtube_error = "No video query was extracted."
         if video_query:
-            youtube_video_id = _youtube_search(video_query)
+            youtube_video_id, youtube_error = _youtube_search(video_query)
         if not youtube_video_id:
             action = "chat"
-            reply = (
-                "YouTube search isn't set up yet - add YOUTUBE_API_KEY to the "
-                "backend, or I couldn't find that video."
-            )
+            reply = f"YouTube issue: {youtube_error}"
 
     return CommandResponse(
         action=action,
