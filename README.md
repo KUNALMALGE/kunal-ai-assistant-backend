@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Backend Setup (do this first)
 
 ## 1. Install Python
@@ -55,3 +56,6 @@ Test it in a browser: http://localhost:8000/health should show `{"status":"ok"}`
   `--port 8001` instead (and update the Flutter app's URL to match).
 - **Flutter app can't reach the server** → see the mobile README; emulators
   use a special address, not `localhost`.
+=======
+# kunal-ai-assistant-backend
+>>>>>>> 1dc5d95a5ff49553bb81658ff2af27b0c32c5335
