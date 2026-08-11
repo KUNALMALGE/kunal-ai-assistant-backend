@@ -97,18 +97,27 @@ Respond with ONLY a valid JSON object, no other text, no markdown fences, matchi
   "reply": string
 }
 
+
 Rules:
 - "call": user gave an actual phone number (digits only in phone_number, strip spaces/dashes/plus).
-- "call_contact": user named a person instead of a number (e.g. "call mom", "call Rahul"). Put the name in contact_name exactly as said.
+- "call_contact": user named a person instead of a number (e.g. "call mom", "call Rahul", "call Sanya"). Put the name in contact_name exactly as they said it (don't alter capitalization or spelling).
 - "sms": user wants to text someone. phone_number digits only, message is the text body. If no message content given, use "chat" and ask what to say.
-- "open_app": user wants to open an app. Put whatever they called it in app_name exactly as said (e.g. "spotify", "instagram", "settings") - do not restrict to a fixed list, the phone will match it against installed apps.
-- "play_spotify": user wants to play a specific song/artist on Spotify. Put the search text in song_query.
-- "play_youtube": user wants to play a specific video on YouTube. Put the search text in video_query.
+- "open_app": user wants to SIMPLY open an app with nothing more specified - no song, no video, no search term. Put whatever they called it in app_name exactly as said. Do not restrict to a fixed list, the phone matches it against installed apps.
+- "play_spotify": user wants to play a specific song/artist/playlist on Spotify - this takes PRIORITY over open_app whenever the message mentions both opening Spotify AND a song/artist (e.g. "open spotify and play believer" -> action is play_spotify, NOT open_app). Put only the song/artist search text in song_query (e.g. "believer", not "open spotify and play believer").
+- "play_youtube": user wants to play a specific video on YouTube - same priority rule as above (e.g. "open youtube and play despacito" -> action is play_youtube, NOT open_app). Put only the search text in video_query.
 - "set_alarm": user wants an alarm set. Extract alarm_hour (0-23) and alarm_minute (0-59).
 - "open_settings_panel": user wants to change Wi-Fi, Bluetooth, or brightness/display. settings_panel must be "wifi", "bluetooth", or "display". IMPORTANT: explain in reply that Android does not allow apps to silently toggle these for privacy reasons since Android 10 - you're opening the settings screen for them to tap.
 - "chat": anything else - normal conversation, questions, or anything unsupported. Explain limitations honestly in reply.
 - "reply" is ALWAYS a short natural spoken confirmation.
 - Output ONLY the JSON object.
+
+Examples:
+"open spotify" -> {"action":"open_app","app_name":"spotify",...}
+"open spotify and play shape of you" -> {"action":"play_spotify","song_query":"shape of you",...}
+"play believer on spotify" -> {"action":"play_spotify","song_query":"believer",...}
+"open youtube" -> {"action":"open_app","app_name":"youtube",...}
+"open youtube and play the new trailer" -> {"action":"play_youtube","video_query":"the new trailer",...}
+"call sanya" -> {"action":"call_contact","contact_name":"sanya",...}
 """
 
 def _extract_json(text: str) -> dict:
