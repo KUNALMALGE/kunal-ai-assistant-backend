@@ -3,7 +3,7 @@ Kunal AI Assistant - Backend
 Phase 1: text-in, text-out AI chat (Groq / Llama 3.3 70B)
 Phase 2: /command - classifies intent into call / sms / open_app / chat
 Phase 3: adds call_contact, play_spotify, play_youtube, set_alarm,
-         open_settings_panel. Also deployable to a cloud host (see README)
+         open_settings_panel, sim_slot. Also deployable to a cloud host
          so the phone doesn't need the laptop running.
 
 Run locally with:  uvicorn main:app --reload --host 0.0.0.0 --port 8000
@@ -30,7 +30,6 @@ if not GROQ_API_KEY:
 client = OpenAI(api_key=GROQ_API_KEY, base_url="https://api.groq.com/openai/v1")
 MODEL_NAME = "llama-3.3-70b-versatile"
 
-# Optional - these features gracefully explain themselves if not configured.
 SPOTIFY_CLIENT_ID = os.getenv("SPOTIFY_CLIENT_ID")
 SPOTIFY_CLIENT_SECRET = os.getenv("SPOTIFY_CLIENT_SECRET")
 YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY")
@@ -52,6 +51,7 @@ class CommandResponse(BaseModel):
     message: str | None = None
     app_name: str | None = None
     contact_name: str | None = None
+    sim_slot: int | None = None    # 1 or 2, if user specified which SIM
     spotify_uri: str | None = None
     youtube_video_id: str | None = None
     alarm_hour: int | None = None
@@ -89,6 +89,7 @@ Respond with ONLY a valid JSON object, no other text, no markdown fences, matchi
   "message": string or null,
   "app_name": string or null,
   "contact_name": string or null,
+  "sim_slot": number or null,
   "song_query": string or null,
   "video_query": string or null,
   "alarm_hour": number or null,
@@ -100,6 +101,7 @@ Respond with ONLY a valid JSON object, no other text, no markdown fences, matchi
 Rules:
 - "call": user gave an actual phone number (digits only in phone_number, strip spaces/dashes/plus).
 - "call_contact": user named a person instead of a number (e.g. "call mom", "call Rahul", "call Sanya"). Put the name in contact_name exactly as they said it (don't alter capitalization or spelling).
+- For "call" or "call_contact": if the user specifies which SIM to use (e.g. "call mummy on sim 1", "call using sim 2", "call sim2"), set sim_slot to 1 or 2. Otherwise leave sim_slot null.
 - "sms": user wants to text someone. phone_number digits only, message is the text body. If no message content given, use "chat" and ask what to say.
 - "open_app": user wants to SIMPLY open an app with nothing more specified - no song, no video, no search term. Put whatever they called it in app_name exactly as said. Do not restrict to a fixed list, the phone matches it against installed apps.
 - "play_spotify": user wants to play a specific song/artist/playlist on Spotify - this takes PRIORITY over open_app whenever the message mentions both opening Spotify AND a song/artist (e.g. "open spotify and play believer" -> action is play_spotify, NOT open_app). Put only the song/artist search text in song_query (e.g. "believer", not "open spotify and play believer").
@@ -117,6 +119,8 @@ Examples:
 "open youtube" -> {"action":"open_app","app_name":"youtube",...}
 "open youtube and play the new trailer" -> {"action":"play_youtube","video_query":"the new trailer",...}
 "call sanya" -> {"action":"call_contact","contact_name":"sanya",...}
+"call mummy on sim 1" -> {"action":"call_contact","contact_name":"mummy","sim_slot":1,...}
+"call 9876543210 using sim 2" -> {"action":"call","phone_number":"9876543210","sim_slot":2,...}
 """
 
 def _extract_json(text: str) -> dict:
@@ -189,26 +193,6 @@ def _youtube_search(query: str) -> tuple[str | None, str | None]:
     except Exception as e:
         return None, f"YouTube request error: {type(e).__name__}: {e}"
 
-def _youtube_search(query: str) -> tuple[str | None, str | None]:
-    """Returns (YouTube video ID or None, error message or None)."""
-    if not YOUTUBE_API_KEY:
-        return None, "YOUTUBE_API_KEY env var is missing on the server."
-    try:
-        resp = requests.get(
-            "https://www.googleapis.com/youtube/v3/search",
-            params={"part": "id", "q": query, "type": "video", "maxResults": 1, "key": YOUTUBE_API_KEY},
-            timeout=10,
-        )
-        print(f"[youtube search] status={resp.status_code} body={resp.text[:300]}")
-        resp_json = resp.json()
-        items = resp_json.get("items", [])
-        if not items:
-            return None, f"No YouTube video found for '{query}'. Response: {resp_json.get('error', resp_json)}"
-        return items[0]["id"]["videoId"], None
-    except Exception as e:
-        print(f"[youtube search] exception: {e}")
-        return None, f"YouTube request error: {e}"
-
 @app.post("/command", response_model=CommandResponse)
 def command(req: ChatRequest):
     if not req.message.strip():
@@ -259,6 +243,7 @@ def command(req: ChatRequest):
         message=parsed.get("message"),
         app_name=parsed.get("app_name"),
         contact_name=parsed.get("contact_name"),
+        sim_slot=parsed.get("sim_slot"),
         spotify_uri=spotify_uri,
         youtube_video_id=youtube_video_id,
         alarm_hour=parsed.get("alarm_hour"),
